@@ -1,133 +1,191 @@
+import { buildCorsHeaders, handlePreflight } from "./cors";
+import {
+	getGameDetails,
+	getTrendingGames,
+	searchGames,
+} from "./providers/rawg";
+import {
+	getMovieDetails,
+	getTrendingMovies,
+	getTrendingTv,
+	getTvDetails,
+	searchMovies,
+	searchTv,
+} from "./providers/tmdb";
+import { errorResponse, jsonResponse } from "./response";
+import type { Env, ProviderResult } from "./types";
+import {
+	validateMediaId,
+	validatePage,
+	validateQueryParams,
+	validateSearchQuery,
+	validateUrlLength,
+} from "./validation";
 
-interface Env {
-  TMDB_ACCESS_TOKEN: string;
-  RAWG_API_KEY: string;
-}
+type MediaKind = "movies" | "tv" | "games";
 
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "GET, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type",
+const TRENDING_HANDLERS: Record<MediaKind, (page: number, env: Env) => Promise<ProviderResult>> = {
+	movies: (page, env) => getTrendingMovies(page, env.TMDB_ACCESS_TOKEN),
+	tv: (page, env) => getTrendingTv(page, env.TMDB_ACCESS_TOKEN),
+	games: (page, env) => getTrendingGames(page, env.RAWG_API_KEY),
 };
 
-function jsonResponse(data: unknown, status = 200): Response {
-  return new Response(JSON.stringify(data), {
-    status,
-    headers: {
-      "Content-Type": "application/json",
-      ...corsHeaders,
-    },
-  });
+const SEARCH_HANDLERS: Record<
+	MediaKind,
+	(query: string, page: number, env: Env) => Promise<ProviderResult>
+> = {
+	movies: (query, page, env) => searchMovies(query, page, env.TMDB_ACCESS_TOKEN),
+	tv: (query, page, env) => searchTv(query, page, env.TMDB_ACCESS_TOKEN),
+	games: (query, page, env) => searchGames(query, page, env.RAWG_API_KEY),
+};
+
+const DETAILS_HANDLERS: Record<MediaKind, (id: number, env: Env) => Promise<ProviderResult>> = {
+	movies: (id, env) => getMovieDetails(id, env.TMDB_ACCESS_TOKEN),
+	tv: (id, env) => getTvDetails(id, env.TMDB_ACCESS_TOKEN),
+	games: (id, env) => getGameDetails(id, env.RAWG_API_KEY),
+};
+
+function respondFromProvider(result: ProviderResult, corsHeaders: Headers): Response {
+	if (!result.ok) {
+		return errorResponse(result.status, result.code, result.message, undefined, corsHeaders);
+	}
+	return jsonResponse(result.data, 200, corsHeaders);
+}
+
+async function handleTrending(
+	kind: MediaKind,
+	url: URL,
+	env: Env,
+	corsHeaders: Headers,
+): Promise<Response> {
+	const paramCheck = validateQueryParams(url.searchParams, ["page"]);
+	if (!paramCheck.ok) {
+		return errorResponse(400, "INVALID_INPUT", paramCheck.error, paramCheck.field, corsHeaders);
+	}
+
+	const pageCheck = validatePage(url.searchParams.get("page"));
+	if (!pageCheck.ok) {
+		return errorResponse(400, "INVALID_INPUT", pageCheck.error, pageCheck.field, corsHeaders);
+	}
+
+	const result = await TRENDING_HANDLERS[kind](pageCheck.value, env);
+	return respondFromProvider(result, corsHeaders);
+}
+
+async function handleSearch(
+	kind: MediaKind,
+	url: URL,
+	env: Env,
+	corsHeaders: Headers,
+): Promise<Response> {
+	const paramCheck = validateQueryParams(url.searchParams, ["q", "page"]);
+	if (!paramCheck.ok) {
+		return errorResponse(400, "INVALID_INPUT", paramCheck.error, paramCheck.field, corsHeaders);
+	}
+
+	const queryCheck = validateSearchQuery(url.searchParams.get("q"));
+	if (!queryCheck.ok) {
+		return errorResponse(400, "INVALID_INPUT", queryCheck.error, queryCheck.field, corsHeaders);
+	}
+
+	const pageCheck = validatePage(url.searchParams.get("page"));
+	if (!pageCheck.ok) {
+		return errorResponse(400, "INVALID_INPUT", pageCheck.error, pageCheck.field, corsHeaders);
+	}
+
+	const result = await SEARCH_HANDLERS[kind](queryCheck.value, pageCheck.value, env);
+	return respondFromProvider(result, corsHeaders);
+}
+
+async function handleDetails(
+	kind: MediaKind,
+	rawId: string,
+	url: URL,
+	env: Env,
+	corsHeaders: Headers,
+): Promise<Response> {
+	const paramCheck = validateQueryParams(url.searchParams, []);
+	if (!paramCheck.ok) {
+		return errorResponse(400, "INVALID_INPUT", paramCheck.error, paramCheck.field, corsHeaders);
+	}
+
+	const idCheck = validateMediaId(rawId);
+	if (!idCheck.ok) {
+		return errorResponse(400, "INVALID_INPUT", idCheck.error, idCheck.field, corsHeaders);
+	}
+
+	const result = await DETAILS_HANDLERS[kind](idCheck.value, env);
+	return respondFromProvider(result, corsHeaders);
 }
 
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
-    const url = new URL(request.url);
-    const path = url.pathname;
+	async fetch(request: Request, env: Env): Promise<Response> {
+		if (request.method === "OPTIONS") {
+			return handlePreflight(request, env);
+		}
 
-    if (request.method === "OPTIONS") {
-      return new Response(null, {
-        status: 204,
-        headers: corsHeaders,
-      });
-    }
+		const corsHeaders = buildCorsHeaders(request, env);
 
-    if (request.method !== "GET") {
-      return jsonResponse({ error: "Method not allowed" }, 405);
-    }
+		if (request.method !== "GET") {
+			const headers = new Headers(corsHeaders);
+			headers.set("Allow", "GET, OPTIONS");
+			return errorResponse(
+				405,
+				"METHOD_NOT_ALLOWED",
+				"Method not allowed. Only GET and OPTIONS are supported.",
+				undefined,
+				headers,
+			);
+		}
 
-    // Check Worker health and secret configuration.
-    if (path === "/health") {
-      return jsonResponse({
-        ok: true,
-        service: "everfolio-api",
-        providers: {
-          tmdb: Boolean(env.TMDB_ACCESS_TOKEN),
-          rawg: Boolean(env.RAWG_API_KEY),
-        },
-      });
-    }
+		const urlCheck = validateUrlLength(request.url);
+		if (!urlCheck.ok) {
+			return errorResponse(400, "INVALID_URL", urlCheck.error, undefined, corsHeaders);
+		}
 
-    // Test TMDB connection.
-    if (path === "/api/test/tmdb") {
-      if (!env.TMDB_ACCESS_TOKEN) {
-        return jsonResponse({ error: "TMDB token is not configured" }, 500);
-      }
+		const url = urlCheck.value;
+		const path = url.pathname;
 
-      try {
-        const response = await fetch(
-          "https://api.themoviedb.org/3/trending/movie/day",
-          {
-            headers: {
-              Authorization: `Bearer ${env.TMDB_ACCESS_TOKEN}`,
-              Accept: "application/json",
-            },
-          }
-        );
+		if (path === "/health") {
+			const paramCheck = validateQueryParams(url.searchParams, []);
+			if (!paramCheck.ok) {
+				return errorResponse(
+					400,
+					"INVALID_INPUT",
+					paramCheck.error,
+					paramCheck.field,
+					corsHeaders,
+				);
+			}
 
-        if (!response.ok) {
-          return jsonResponse({
-            ok: false,
-            provider: "TMDB",
-            upstreamStatus: response.status,
-          }, 502);
-        }
+			return jsonResponse({ ok: true, service: "everfolio-api" }, 200, corsHeaders);
+		}
 
-        const data = await response.json();
+		// Development-only connectivity test routes.
+		if (env.ENVIRONMENT === "development") {
+			if (path === "/api/test/tmdb") {
+				return respondFromProvider(await getTrendingMovies(1, env.TMDB_ACCESS_TOKEN), corsHeaders);
+			}
+			if (path === "/api/test/rawg") {
+				return respondFromProvider(await getTrendingGames(1, env.RAWG_API_KEY), corsHeaders);
+			}
+		}
 
-        return jsonResponse({
-          ok: true,
-          provider: "TMDB",
-          message: "TMDB connection successful",
-          data,
-        });
-      } catch {
-        return jsonResponse({
-          ok: false,
-          provider: "TMDB",
-          error: "Unable to connect to TMDB",
-        }, 502);
-      }
-    }
+		const segments = path.split("/").filter(Boolean);
+		if (segments.length === 3 && segments[0] === "api") {
+			const [, resource, action] = segments;
 
-    // Test RAWG connection.
-    if (path === "/api/test/rawg") {
-      if (!env.RAWG_API_KEY) {
-        return jsonResponse({ error: "RAWG API key is not configured" }, 500);
-      }
+			if (resource === "movies" || resource === "tv" || resource === "games") {
+				if (action === "trending") {
+					return handleTrending(resource, url, env, corsHeaders);
+				}
+				if (action === "search") {
+					return handleSearch(resource, url, env, corsHeaders);
+				}
+				return handleDetails(resource, action, url, env, corsHeaders);
+			}
+		}
 
-      try {
-        const rawgUrl = new URL("https://api.rawg.io/api/games");
-        rawgUrl.searchParams.set("key", env.RAWG_API_KEY);
-        rawgUrl.searchParams.set("page_size", "1");
-
-        const response = await fetch(rawgUrl.toString());
-
-        if (!response.ok) {
-          return jsonResponse({
-            ok: false,
-            provider: "RAWG",
-            upstreamStatus: response.status,
-          }, 502);
-        }
-
-        const data = await response.json();
-
-        return jsonResponse({
-          ok: true,
-          provider: "RAWG",
-          message: "RAWG connection successful",
-          data,
-        });
-      } catch {
-        return jsonResponse({
-          ok: false,
-          provider: "RAWG",
-          error: "Unable to connect to RAWG",
-        }, 502);
-      }
-    }
-
-    return jsonResponse({ error: "Endpoint not found" }, 404);
-  },
+		return errorResponse(404, "NOT_FOUND", "Endpoint not found.", undefined, corsHeaders);
+	},
 };
