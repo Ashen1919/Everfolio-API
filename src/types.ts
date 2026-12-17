@@ -21,5 +21,6 @@ export interface ApiErrorBody {
 		code: string;
 		message: string;
 		field?: string;
+		requestId?: string;
 	};
 }

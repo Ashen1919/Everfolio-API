@@ -23,7 +23,7 @@ async function callWorker(
 ): Promise<Response> {
 	const request = new IncomingRequest(url, init);
 	const ctx = createExecutionContext();
-	const response = await worker.fetch(request, testEnv(envOverrides));
+	const response = await worker.fetch(request, testEnv(envOverrides), ctx);
 	await waitOnExecutionContext(ctx);
 	return response;
 }

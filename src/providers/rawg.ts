@@ -1,15 +1,21 @@
+import { logEvent } from "../response";
 import type { ProviderResult } from "../types";
+import { fetchUpstreamJson } from "./http";
 
 const RAWG_BASE_URL = "https://api.rawg.io/api";
-const UPSTREAM_TIMEOUT_MS = 8000;
 const DEFAULT_PAGE_SIZE = "20";
 
 async function fetchRawg(
 	path: string,
 	params: Record<string, string>,
 	apiKey: string,
+	requestId?: string,
 ): Promise<ProviderResult> {
 	if (!apiKey) {
+		logEvent("error", "provider_missing_credential", {
+			requestId,
+			provider: "rawg",
+		});
 		return {
 			ok: false,
 			status: 500,
@@ -24,37 +30,23 @@ async function fetchRawg(
 		url.searchParams.set(key, value);
 	}
 
-	try {
-		const response = await fetch(url.toString(), {
-			method: "GET",
-			headers: {
-				Accept: "application/json",
-			},
-			signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
-		});
-
-		if (!response.ok) {
-			return {
-				ok: false,
-				status: 502,
-				code: "UPSTREAM_ERROR",
-				message: "RAWG service returned an error.",
-			};
-		}
-
-		const data: unknown = await response.json();
-		return { ok: true, data };
-	} catch {
-		return {
-			ok: false,
-			status: 502,
-			code: "UPSTREAM_UNAVAILABLE",
-			message: "Unable to reach RAWG service.",
-		};
-	}
+	return fetchUpstreamJson({
+		provider: "rawg",
+		label: "RAWG",
+		url: url.toString(),
+		path,
+		headers: {
+			Accept: "application/json",
+		},
+		requestId,
+	});
 }
 
-export function getTrendingGames(page: number, apiKey: string): Promise<ProviderResult> {
+export function getTrendingGames(
+	page: number,
+	apiKey: string,
+	requestId?: string,
+): Promise<ProviderResult> {
 	return fetchRawg(
 		"/games",
 		{
@@ -63,10 +55,16 @@ export function getTrendingGames(page: number, apiKey: string): Promise<Provider
 			page_size: DEFAULT_PAGE_SIZE,
 		},
 		apiKey,
+		requestId,
 	);
 }
 
-export function searchGames(query: string, page: number, apiKey: string): Promise<ProviderResult> {
+export function searchGames(
+	query: string,
+	page: number,
+	apiKey: string,
+	requestId?: string,
+): Promise<ProviderResult> {
 	return fetchRawg(
 		"/games",
 		{
@@ -75,9 +73,14 @@ export function searchGames(query: string, page: number, apiKey: string): Promis
 			page_size: DEFAULT_PAGE_SIZE,
 		},
 		apiKey,
+		requestId,
 	);
 }
 
-export function getGameDetails(id: number, apiKey: string): Promise<ProviderResult> {
-	return fetchRawg(`/games/${id}`, {}, apiKey);
+export function getGameDetails(
+	id: number,
+	apiKey: string,
+	requestId?: string,
+): Promise<ProviderResult> {
+	return fetchRawg(`/games/${id}`, {}, apiKey, requestId);
 }

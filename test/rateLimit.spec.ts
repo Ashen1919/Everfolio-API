@@ -36,7 +36,7 @@ async function callWorker(
 ): Promise<Response> {
 	const request = new IncomingRequest(url, init);
 	const ctx = createExecutionContext();
-	const response = await worker.fetch(request, customEnv ?? testEnv());
+	const response = await worker.fetch(request, customEnv ?? testEnv(), ctx);
 	await waitOnExecutionContext(ctx);
 	return response;
 }
@@ -61,12 +61,12 @@ describe("Stage 5: Rate limiting", () => {
 			sharedEnv,
 		);
 		const second = await callWorker(
-			"https://example.com/api/movies/search?q=dune",
+			"https://example.com/api/movies/search?q=arrival",
 			{ headers: { "CF-Connecting-IP": "203.0.113.10" } },
 			sharedEnv,
 		);
 		const third = await callWorker(
-			"https://example.com/api/movies/search?q=dune",
+			"https://example.com/api/movies/search?q=interstellar",
 			{ headers: { "CF-Connecting-IP": "203.0.113.10" } },
 			sharedEnv,
 		);

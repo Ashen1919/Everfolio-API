@@ -1,3 +1,4 @@
+import { logEvent } from "./response";
 import type { Env } from "./types";
 
 export type RateLimitCategory = "search" | "trending" | "details";
@@ -41,6 +42,7 @@ export async function checkRateLimit(
 	request: Request,
 	category: RateLimitCategory,
 	env: Env,
+	requestId?: string,
 ): Promise<RateLimitCheckResult> {
 	const limiter = getLimiterForCategory(category, env);
 	if (!limiter) {
@@ -52,6 +54,10 @@ export async function checkRateLimit(
 	try {
 		const { success } = await limiter.limit({ key });
 		if (!success) {
+			logEvent("warn", "rate_limit_exceeded", {
+				requestId,
+				category,
+			});
 			return {
 				allowed: false,
 				retryAfterSeconds: RATE_LIMIT_PERIOD_SECONDS,
@@ -59,7 +65,10 @@ export async function checkRateLimit(
 		}
 		return { allowed: true };
 	} catch {
-		console.warn("Rate limiter check failed; failing open", { category });
+		logEvent("warn", "rate_limiter_error_fail_open", {
+			requestId,
+			category,
+		});
 		return { allowed: true };
 	}
 }
