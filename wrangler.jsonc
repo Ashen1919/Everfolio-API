@@ -14,7 +14,25 @@
 	"vars": {
 		"ENVIRONMENT": "production",
 		"ALLOWED_ORIGINS": "http://localhost:8081,http://localhost:19006"
-	}
+	},
+	"ratelimits": [
+		{
+			"name": "SEARCH_RATE_LIMITER",
+			"namespace_id": "1001",
+			"simple": {
+				"limit": 20,
+				"period": 60
+			}
+		},
+		{
+			"name": "CATALOG_RATE_LIMITER",
+			"namespace_id": "1002",
+			"simple": {
+				"limit": 30,
+				"period": 60
+			}
+		}
+	]
 	/**
 	 * Smart Placement
 	 * https://developers.cloudflare.com/workers/configuration/smart-placement/#smart-placement

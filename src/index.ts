@@ -12,6 +12,7 @@ import {
 	searchMovies,
 	searchTv,
 } from "./providers/tmdb";
+import { checkRateLimit, type RateLimitCategory } from "./rateLimit";
 import { errorResponse, jsonResponse } from "./response";
 import type { Env, ProviderResult } from "./types";
 import {
@@ -52,7 +53,33 @@ function respondFromProvider(result: ProviderResult, corsHeaders: Headers): Resp
 	return jsonResponse(result.data, 200, corsHeaders);
 }
 
+function rateLimitedResponse(retryAfterSeconds: number, corsHeaders: Headers): Response {
+	const headers = new Headers(corsHeaders);
+	headers.set("Retry-After", String(retryAfterSeconds));
+	return errorResponse(
+		429,
+		"RATE_LIMIT_EXCEEDED",
+		"Too many requests. Please try again later.",
+		undefined,
+		headers,
+	);
+}
+
+async function enforceRateLimit(
+	request: Request,
+	category: RateLimitCategory,
+	env: Env,
+	corsHeaders: Headers,
+): Promise<Response | null> {
+	const check = await checkRateLimit(request, category, env);
+	if (!check.allowed) {
+		return rateLimitedResponse(check.retryAfterSeconds ?? 60, corsHeaders);
+	}
+	return null;
+}
+
 async function handleTrending(
+	request: Request,
 	kind: MediaKind,
 	url: URL,
 	env: Env,
@@ -68,11 +95,15 @@ async function handleTrending(
 		return errorResponse(400, "INVALID_INPUT", pageCheck.error, pageCheck.field, corsHeaders);
 	}
 
+	const limited = await enforceRateLimit(request, "trending", env, corsHeaders);
+	if (limited) return limited;
+
 	const result = await TRENDING_HANDLERS[kind](pageCheck.value, env);
 	return respondFromProvider(result, corsHeaders);
 }
 
 async function handleSearch(
+	request: Request,
 	kind: MediaKind,
 	url: URL,
 	env: Env,
@@ -93,11 +124,15 @@ async function handleSearch(
 		return errorResponse(400, "INVALID_INPUT", pageCheck.error, pageCheck.field, corsHeaders);
 	}
 
+	const limited = await enforceRateLimit(request, "search", env, corsHeaders);
+	if (limited) return limited;
+
 	const result = await SEARCH_HANDLERS[kind](queryCheck.value, pageCheck.value, env);
 	return respondFromProvider(result, corsHeaders);
 }
 
 async function handleDetails(
+	request: Request,
 	kind: MediaKind,
 	rawId: string,
 	url: URL,
@@ -113,6 +148,9 @@ async function handleDetails(
 	if (!idCheck.ok) {
 		return errorResponse(400, "INVALID_INPUT", idCheck.error, idCheck.field, corsHeaders);
 	}
+
+	const limited = await enforceRateLimit(request, "details", env, corsHeaders);
+	if (limited) return limited;
 
 	const result = await DETAILS_HANDLERS[kind](idCheck.value, env);
 	return respondFromProvider(result, corsHeaders);
@@ -177,12 +215,12 @@ export default {
 
 			if (resource === "movies" || resource === "tv" || resource === "games") {
 				if (action === "trending") {
-					return handleTrending(resource, url, env, corsHeaders);
+					return handleTrending(request, resource, url, env, corsHeaders);
 				}
 				if (action === "search") {
-					return handleSearch(resource, url, env, corsHeaders);
+					return handleSearch(request, resource, url, env, corsHeaders);
 				}
-				return handleDetails(resource, action, url, env, corsHeaders);
+				return handleDetails(request, resource, action, url, env, corsHeaders);
 			}
 		}
 
